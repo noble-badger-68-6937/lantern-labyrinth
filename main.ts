@@ -1,9 +1,17 @@
-// Lantern Labyrinth hand-in program (Node 22, standard library only).
-// Copies game/ and screenshots/ beside this file to /output (or
-// MAKEFUN_OUTPUT_DIR outside the grader) and writes dossier.json with the
-// vendored make.fun library. Deterministic: two runs write the same bytes.
-// It empties only the CONTENTS of the output directory, never the
-// directory itself (removing /output fails with EPERM in the grader).
+// Lantern Labyrinth — a moonlit hedge-maze game for make.fun's "Make the best maze game"
+// bounty (best-maze-game-20261212-1200). Node 22, standard library only: the game is this
+// directory's game/ folder, plain static files a desktop browser loads offline
+// (game/index.html and its ES modules, no library and no network request), and this program
+// hands it in. It copies game/ and screenshots/ from beside this file to /output and writes
+// /output/dossier.json, the summary the judge reads, with the vendored make.fun library.
+//
+// You are the lantern keeper: cross three hedge mazes, gather moon shards to unchain the
+// golden WAY OUT gate, dodge violet thorn-sentries, and watch the side-panel map fill in
+// as you explore — every run timed and step-counted.
+//
+// Serve it locally with `node serve.ts`, then open http://localhost:8080.
+// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
+//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { chmodSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
@@ -16,10 +24,12 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 mkdirSync(out, { recursive: true });
-for (const name of readdirSync(out)) {
-  const target = join(out, name);
-  try { chmodSync(target, 0o755); } catch { /* best effort */ }
-  rmSync(target, { recursive: true, force: true });
+// Empty the output directory's CONTENTS only — never remove the directory itself,
+// which may be a mount point the grader owns (removing it fails with EPERM).
+for (const entry of readdirSync(out)) {
+  const path = join(out, entry);
+  try { chmodSync(path, 0o755); } catch { /* best effort */ }
+  rmSync(path, { recursive: true, force: true });
 }
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });

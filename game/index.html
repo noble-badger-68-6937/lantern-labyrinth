@@ -3,21 +3,47 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lantern Labyrinth — a moonlit maze game</title>
+<title>Lantern Labyrinth</title>
 <style>
-  html, body { margin: 0; padding: 0; background: #050f1a; height: 100%; }
-  body { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background: #04121e;
+    overflow: hidden;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    background:
+      radial-gradient(1100px 620px at 50% 38%, #0d2c40 0%, #071c2b 55%, #04121e 100%);
+    font-family: Georgia, 'Times New Roman', serif;
+  }
+  #stage {
+    line-height: 0;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 201, 77, 0.25);
+    border-radius: 6px;
+  }
   canvas {
+    display: block;
     width: min(100vw, calc(100vh * 16 / 9));
     height: auto;
-    display: block;
-    box-shadow: 0 18px 70px rgba(0,0,0,.65);
+    aspect-ratio: 16 / 9;
+    background: #071c2b;
+    border-radius: 6px;
     cursor: pointer;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
   }
 </style>
 </head>
 <body>
-<canvas id="game" width="1280" height="720"></canvas>
+<div id="stage">
+  <canvas id="game" width="1280" height="720" aria-label="Lantern Labyrinth, a moonlit maze game"></canvas>
+</div>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

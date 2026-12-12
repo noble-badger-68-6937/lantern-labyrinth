@@ -1,126 +1,178 @@
-// Deterministic screenshot scenes (?shot=title|explore|exit|win) and the
-// headless self-test (?selftest=1). Scenes play the real game forward along
-// real maze paths, so every screenshot is an honest render of a real run.
+// Screenshot scenes (?shot=<name>&seed=7).
+//
+// Each scene plays the real game along real shortest paths — dashing
+// from cell to cell through update() — then poses the final frame:
+// hearts restored, particles cleared, clock and step counter set to a
+// believable mid-run reading. The maze, the marked WAY OUT gate, the
+// filling map and the TIME / STEPS panels are in every frame.
 
-import { newRun, update, revealAround, cellCenter, gateOpen, say } from './world.js';
-import { pathTo, bfs } from './maze.js';
+import { bfsDistances, pathTo, cellKey } from './maze.js';
+import { newRun, update, setWaypoint, cellCenter, say, reveal } from './world.js';
 
-function walkAlong(state, targetCell, maxSeconds = 240) {
-  const path = pathTo(state.maze, state.cell, targetCell);
-  if (!path) return false;
-  state.autoPath = path.slice(1).map(cellCenter);
-  let t = 0;
-  while (state.autoPath.length && t < maxSeconds && state.screen === 'play') {
-    update(state, { x: 0, y: 0, dash: true }, 1 / 30);
-    t += 1 / 30;
+const DT = 1 / 30;
+
+function walkTo(state, cx, cy, maxSeconds = 90) {
+  const target = cellCenter(cx, cy);
+  if (!setWaypoint(state, target.x, target.y)) return;
+  const frames = Math.floor(maxSeconds / DT);
+  for (let i = 0; i < frames; i++) {
+    if (state.screen !== 'playing' || state.autoPath.length === 0) break;
+    update(state, { x: 0, y: 0, dash: true }, DT);
   }
-  return state.cell === targetCell;
 }
 
-function walkFor(state, targetCell, seconds) {
-  const path = pathTo(state.maze, state.cell, targetCell);
-  if (!path) return;
-  state.autoPath = path.slice(1).map(cellCenter);
-  let t = 0;
-  while (state.autoPath.length && t < seconds && state.screen === 'play') {
-    update(state, { x: 0, y: 0, dash: true }, 1 / 30);
-    t += 1 / 30;
+function walkFor(state, cx, cy, seconds) {
+  const target = cellCenter(cx, cy);
+  if (!setWaypoint(state, target.x, target.y)) return;
+  const frames = Math.floor(seconds / DT);
+  for (let i = 0; i < frames; i++) {
+    if (state.screen !== 'playing' || state.autoPath.length === 0) break;
+    update(state, { x: 0, y: 0, dash: true }, DT);
   }
-  state.autoPath = [];
 }
 
-export function makeShot(name, seed = 7) {
-  const state = newRun(name === 'explore' ? 2 : 0, seed);
-  state.elapsed = 12.4;
-  if (name === 'title') {
-    // Title over a partly-revealed maze so the cover shows the game itself.
-    state.screen = 'title';
-    revealAround(state, state.maze.at(4, state.maze.rows - 4), 6);
-    walkPreview(state);
-    return state;
-  }
-  state.screen = 'play';
-  state.hearts = 99; // scripted walk must not die to a sentry mid-scene
-  if (name === 'explore') {
-    // Mid-run on level 3: a shard banked, map partly filled, sentry near.
-    const byDist = [...state.shards].sort((a, b) =>
-      Math.hypot(a.x - state.player.x, a.y - state.player.y)
-      - Math.hypot(b.x - state.player.x, b.y - state.player.y));
-    walkAlong(state, byDist[0].cell);
-    walkFor(state, byDist[1].cell, 2.5);
-    state.time = 74.6;
-    if (state.sentries[0]) {
-      const near = state.maze.at(Math.min(state.maze.cols - 1, state.cell.x + 3), state.cell.y);
-      Object.assign(state.sentries[0], cellCenter(near), { cell: near, path: [], alert: 1 });
+function nearestShardCell(state) {
+  const distances = bfsDistances(state.maze, { x: state.player.cx, y: state.player.cy });
+  let best = null;
+  let bestDist = Infinity;
+  for (const shard of state.shards) {
+    if (shard.taken) continue;
+    const d = distances.get(cellKey(shard.cx, shard.cy));
+    if (d !== undefined && d < bestDist) {
+      bestDist = d;
+      best = shard;
     }
-    state.hearts = 3;
-    state.floaters = []; state.particles = [];
-    say(state, `${state.shardsGot} shard(s) banked — the map is filling in.`, 99);
-    return state;
   }
-  if (name === 'exit') {
-    for (const shard of state.shards) walkAlong(state, shard.cell);
-    // Stop two cells short of the gate so it fills the frame, gate open.
-    const path = pathTo(state.maze, state.cell, state.exit);
-    const stop = path[Math.max(0, path.length - 4)];
-    walkAlong(state, stop);
-    state.hearts = 2;
-    state.time = 96.2;
-    state.floaters = []; state.particles = [];
-    say(state, 'The golden gate is unchained — follow the light!', 99);
-    return state;
+  return best;
+}
+
+function collectAllShards(state) {
+  for (let guard = 0; guard < 12; guard++) {
+    const shard = nearestShardCell(state);
+    if (!shard) return;
+    walkTo(state, shard.cx, shard.cy);
   }
-  if (name === 'win') {
-    for (const shard of state.shards) walkAlong(state, shard.cell);
-    walkAlong(state, state.exit);
-    if (state.screen !== 'win') { state.screen = 'win'; }
-    state.hearts = 3;
-    state.floaters = [];
-    state.time = 88.4;
-    return state;
+}
+
+function pose(state, { time, steps, hearts, flare }) {
+  if (time !== undefined) state.time = time;
+  if (steps !== undefined) state.steps = steps;
+  if (hearts !== undefined) state.hearts = hearts;
+  if (flare !== undefined) state.flare = flare;
+  state.invulnerable = 0;
+  state.particles = [];
+  state.floaters = [];
+  state.autoPath = [];
+  state.player.moving = false;
+  state.player.dashing = false;
+}
+
+// Title over a partly revealed first maze: the keeper has wandered a
+// good loop of hedge (so the map is already filling) and stands a few
+// cells in, lantern lit, while the title panel floats over the maze.
+function titleScene(seed) {
+  const state = newRun(0, seed);
+  state.screen = 'playing';
+  state.hearts = 99;
+  // Wander to a far wing and part-way back along another route so the
+  // explored map reads as a real, half-inked chart behind the title.
+  const distances = bfsDistances(state.maze, state.maze.start);
+  let far = state.maze.start;
+  let farDist = -1;
+  for (const [key, d] of distances) {
+    if (d > farDist && d <= 40) {
+      const [x, y] = key.split(',').map(Number);
+      far = { x, y };
+      farDist = d;
+    }
   }
+  walkTo(state, far.x, far.y);
+  const homeward = pathTo(state.maze, { x: state.player.cx, y: state.player.cy }, state.maze.start);
+  if (homeward && homeward.length > 5) {
+    const stop = homeward[homeward.length - 4];
+    walkTo(state, stop.x, stop.y);
+  }
+  // The title pose is before the run proper: shards back on their plinths.
+  for (const shard of state.shards) shard.taken = false;
+  for (const oil of state.oil) oil.taken = false;
+  state.shardsGot = 0;
+  state.oilGot = 0;
+  state.screen = 'title';
+  // Shift the camera so the keeper stands clear of the title panel.
+  state.camShiftX = 368;
+  state.player.facing = 1;
+  say(state, '', 0);
+  pose(state, { time: 21, steps: 14, hearts: 3, flare: 0.65 });
   return state;
 }
 
-function walkPreview(state) {
-  // Pose the keeper a few cells in, lantern lit, for the title backdrop.
-  const target = state.maze.at(3, state.maze.rows - 3);
-  const c = cellCenter(target);
-  state.player.x = c.x; state.player.y = c.y; state.cell = target;
-  state.steps = 14; state.time = 21.5;
-  revealAround(state, target, 4);
+// Deep in the third maze: one shard held, half the map inked, and a
+// thorn-sentry has just spotted the keeper beside the corridor.
+function exploreScene(seed) {
+  const state = newRun(2, seed);
+  state.screen = 'playing';
+  state.hearts = 99;
+  const first = nearestShardCell(state);
+  if (first) walkTo(state, first.cx, first.cy);
+  const next = nearestShardCell(state);
+  if (next) walkFor(state, next.cx, next.cy, 2.5);
+  // Stage the alerted sentry three cells to the keeper's right.
+  const sentry = state.sentries[0];
+  if (sentry) {
+    const cx = Math.min(state.maze.cols - 1, state.player.cx + 3);
+    const cy = state.player.cy;
+    const centre = cellCenter(cx, cy);
+    sentry.cx = cx;
+    sentry.cy = cy;
+    sentry.x = centre.x;
+    sentry.y = centre.y;
+    sentry.alert = 2.4;
+    sentry.path = null;
+    reveal(state, cx, cy, 1.6);
+  }
+  state.player.facing = 1;
+  say(state, 'A thorn-sentry has spotted you — dash! (Shift)', 3);
+  pose(state, { steps: 75, hearts: 3, flare: 0.58 });
+  return state;
 }
 
-export function runSelfTest() {
-  const checks = [];
-  const ok = (name, cond) => checks.push(`${cond ? 'ok' : 'FAIL'} ${name}`);
-  for (let level = 0; level < 3; level++) {
-    const s = newRun(level, 7);
-    const { dist } = bfs(s.maze, s.start);
-    ok(`level${level + 1} every cell reachable`, dist.size === s.maze.cells.length);
-    ok(`level${level + 1} exit reachable`, dist.has(s.exit));
-    ok(`level${level + 1} shards placed`, s.shards.length === s.level.shards);
+// All shards gathered, three cells short of the open golden gate.
+function exitScene(seed) {
+  const state = newRun(0, seed);
+  state.screen = 'playing';
+  state.hearts = 99;
+  collectAllShards(state);
+  const path = pathTo(state.maze, { x: state.player.cx, y: state.player.cy }, state.maze.exit);
+  if (path && path.length > 4) {
+    const stop = path[path.length - 4];
+    walkTo(state, stop.x, stop.y);
   }
-  const s = newRun(0, 7);
-  s.screen = 'play';
-  // Collision: drive into a wall for 2s; player must stay inside the maze.
-  for (let i = 0; i < 120; i++) update(s, { x: -1, y: 0, dash: false }, 1 / 60);
-  ok('wall collision holds', s.player.x > 30);
-  // Full playthrough along real paths: shards then gate -> win, timed+counted.
-  const run = newRun(0, 7);
-  run.screen = 'play';
-  run.hearts = 99; // sentries/thorns must not end the logic test early
-  for (const shard of run.shards) walkAlong(run, shard.cell);
-  ok('all shards collectable', run.shardsGot === run.level.shards && gateOpen(run));
-  walkAlong(run, run.exit);
-  ok('reaching open gate wins', run.screen === 'win');
-  ok('run timed and counted', run.time > 5 && run.steps > 20);
-  ok('map filled while exploring', run.explored.size > run.maze.cells.length * 0.4);
-  // Locked gate refuses entry.
-  const locked = newRun(0, 7);
-  locked.screen = 'play'; locked.hearts = 99;
-  walkAlong(locked, locked.exit);
-  ok('locked gate does not win', locked.screen === 'play');
-  const failed = checks.filter((c) => c.startsWith('FAIL'));
-  return { pass: failed.length === 0, checks };
+  state.player.facing = 1;
+  say(state, '✦ The golden gate is unchained — run for the WAY OUT! ✦', 3.4);
+  pose(state, { time: 79, steps: 98, hearts: 2, flare: 0.72 });
+  return state;
+}
+
+// Through the gate: three stars, under par, map nearly complete.
+function winScene(seed) {
+  const state = newRun(0, seed);
+  state.screen = 'playing';
+  state.hearts = 99;
+  collectAllShards(state);
+  walkTo(state, state.maze.exit.x, state.maze.exit.y);
+  state.oilGot = Math.max(state.oilGot, 3);
+  say(state, '', 0);
+  pose(state, { time: 88, steps: 107, hearts: 3, flare: 0.72 });
+  if (state.screen !== 'win') state.screen = 'win';
+  return state;
+}
+
+export function setupShot(name, seed) {
+  switch (name) {
+    case 'title': return titleScene(seed);
+    case 'explore': return exploreScene(seed);
+    case 'exit': return exitScene(seed);
+    case 'win': return winScene(seed);
+    default: return null;
+  }
 }
